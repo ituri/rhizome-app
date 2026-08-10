@@ -50,9 +50,11 @@ public enum RZSkin: String, CaseIterable, Identifiable, Sendable {
     /// no longer fits a phone.
     public var titleScale: Double { self == .roam ? 2.57 : 1.74 }
     public var titleCap: Double { self == .roam ? 40 : 34 }
-    /// Per-level outline indent — the web's `--indent: 26px` (`.children` 9px margin + 17px
-    /// padding); Paper keeps the app's tighter 18.
-    public var indent: Double { self == .roam ? 26 : 18 }
+    /// Per-level outline indent — the web's `--indent` (32px desktop, 26px on a phone-sized
+    /// viewport). The step MUST clear the bullet column (14pt dot frame + 8pt gap = 22pt),
+    /// otherwise a child's bullet lands left of its parent's first letter and the nesting is
+    /// unreadable — which is exactly what the old 18/26 pair did.
+    public var indent: Double { self == .roam ? 32 : 26 }
     /// Bullet dot diameter, drawn as an exact circle — web `.bullet .dot` is 7px; Paper keeps the
     /// app's smaller dot.
     public var dotSize: Double { self == .roam ? 7 : 4 }
