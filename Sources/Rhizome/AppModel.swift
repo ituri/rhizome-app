@@ -572,6 +572,16 @@ final class AppModel {
         guard let id = editingID else { return }
         finalizeBlockMark()
         flushCurrent()
+        // Return on an EMPTY to-do (or numbered item) leaves the list instead of adding another
+        // blank checkbox: the line drops back to a plain bullet and keeps the cursor. That's the
+        // way out of the list that inheriting the format below otherwise wouldn't have — the
+        // ⋯ menu's to-do toggle stays the explicit alternative.
+        if let fmt = doc?.nodes[id]?.format, Self.listFormats.contains(fmt),
+           (doc?.nodes[id]?.text ?? "").isEmpty, (doc?.nodes[id]?.children ?? []).isEmpty {
+            setFormat(id, nil)
+            editorReload?()
+            return
+        }
         guard let new = insertSibling(after: id) else { editingID = nil; return }
         editingID = new
         // start from the node's own text, not "" — a new bullet under #Log is created WITH its
@@ -1745,12 +1755,17 @@ final class AppModel {
         } catch { errorMessage = String(describing: error) }
     }
 
+    /// Formats a new line inherits from the line it was split off, so a list stays a list
+    /// (web parity: `app.js` carries `todo`/`number` across an Enter-split).
+    private static let listFormats: Set<String> = ["todo", "number"]
+
     /// Insert a new empty sibling after `id`; returns its id (to focus it).
     @discardableResult
     func insertSibling(after id: String) -> String? {
         guard let parent = parentMap[id] else { return nil }
         let index = ((doc?.nodes[parent]?.children?.firstIndex(of: id)) ?? -1) + 1
-        return insert(parent: parent, ord: index)
+        let inherited = doc?.nodes[id]?.format.flatMap { Self.listFormats.contains($0) ? $0 : nil }
+        return insert(parent: parent, ord: index, format: inherited)
     }
 
     @discardableResult
@@ -1783,15 +1798,17 @@ final class AppModel {
         return String(format: "%02d:%02d ", p.hour ?? 0, p.minute ?? 0)
     }
 
-    private func insert(parent: String, ord: Int) -> String {
+    private func insert(parent: String, ord: Int, format: String? = nil) -> String {
         let id = clock.newID()
         let text = Self.escapeHTML(logStamp(for: parent))
-        doc?.nodes[id] = RNode(text: text, children: [])
+        doc?.nodes[id] = RNode(text: text, children: [], format: format)
         if doc?.nodes[parent]?.children == nil { doc?.nodes[parent]?.children = [] }
         let clamped = min(ord, doc?.nodes[parent]?.children?.count ?? 0)
         doc?.nodes[parent]?.children?.insert(id, at: clamped)
         parentMap[id] = parent
-        send([Op(kind: "insert", node: id, hlc: clock.stamp(), parent: parent, ord: ord, data: ["text": .string(text)])])
+        var data: [String: JSONValue] = ["text": .string(text)]
+        if let format { data["format"] = .string(format) }
+        send([Op(kind: "insert", node: id, hlc: clock.stamp(), parent: parent, ord: ord, data: data)])
         return id
     }
 
