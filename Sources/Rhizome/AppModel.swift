@@ -415,12 +415,12 @@ final class AppModel {
         do {
             let response = try await api.doc(graphID: graphID)
             version = response.version
-            LocalStore.save(response, "doc-\(graphID).json")   // cache the clean server doc; the outbox re-applies on load
             // replay un-acked local edits onto the fresh server doc so they stay visible
             // (the authoritative merge still happens server-side via the idempotent ops)
             var merged = response.doc
             if !outbox.isEmpty { merged.apply(outbox) }
             doc = merged
+            persistDoc(now: true)   // the offline snapshot is the doc we actually show
             reindex()
             isOffline = false
             ensureToday()   // create today's journal day if the server doesn't have it yet
@@ -2013,8 +2013,10 @@ final class AppModel {
         let title = "\(monthName) \(day)\(Self.ordinalSuffix(day)), \(year)"   // "July 16th, 2026"
 
         // find days/months/years by their STABLE calendar fields (cd/cm/cy), not the editable title,
-        // so renaming a day doesn't cause a duplicate to be created (matches the web)
-        if let existing = doc.nodes.first(where: { $0.value.cal == "day" && $0.value.cd == cd })?.key {
+        // so renaming a day doesn't cause a duplicate to be created (matches the web). The lookup
+        // goes through `journalDays` rather than the raw nodes so that when the doc does hold two
+        // nodes for today, we adopt the same survivor the journal shows (and the server keeps).
+        if let existing = journalDays.first(where: { cal.isDate($0.date, inSameDayAs: now) })?.id {
             // The day is already there (web app, an earlier session, or all its bullets were
             // deleted) — make sure it still has an empty bullet to type into, otherwise the day
             // renders with no rows and there's nothing to tap.
@@ -2144,6 +2146,7 @@ final class AppModel {
             doc?.nodes[op.node]?.m = now
         }
         invalidateRefIndex()   // every doc mutation funnels through here
+        persistDoc()           // …so this is where the offline snapshot stays current
         outbox.append(contentsOf: ops)
         persistOutbox()
         drain()
@@ -2161,6 +2164,7 @@ final class AppModel {
                 version = try await api.postOps(graphID: graphID, ops: batch, device: device, deviceName: dname)
                 outbox.removeFirst(batch.count)  // drop only the acked prefix (edits during await stay)
                 persistOutbox()
+                persistDoc()                     // acked edits now live only in the snapshot
                 lastSync = "\(kinds) → v\(version)"
                 lastSyncAt = Date()
                 syncFailed = false
@@ -2249,6 +2253,43 @@ final class AppModel {
 
     private func outboxKey(_ graphID: String) -> String { "outbox-\(graphID).json" }
 
+    // MARK: - Offline doc snapshot
+
+    @ObservationIgnored private var docPersistTask: Task<Void, Never>?
+
+    /// Snapshot the doc we are actually showing — the server's state *plus* everything typed
+    /// since — so a cold offline start restores it.
+    ///
+    /// This used to cache the raw server response instead, and only at the moment of a
+    /// successful fetch. Everything written afterwards lived in exactly two places: memory,
+    /// and (until the server acked it) the outbox. An acked edit was dropped from the outbox
+    /// but never made it into the cache, so relaunching the app without a network showed a doc
+    /// from the last online fetch: the day's notes were gone, and `ensureToday` — finding no
+    /// day for today in that stale doc — created a *second* journal day for the same date.
+    /// (Observed on 2026-08-17 and 2026-08-19, both healed server-side afterwards.) The edits
+    /// were never really lost, which is why they came back the moment the phone had signal
+    /// again — but for hours the app said otherwise. The web client has always cached the live
+    /// doc (`cacheDoc` in app.js); this brings iOS in line.
+    ///
+    /// Debounced by default: a full doc encode on every keystroke flush would be wasteful.
+    /// `now: true` writes synchronously — used on load and when the app leaves the foreground,
+    /// the two moments where the next thing that happens may be a cold start.
+    func persistDoc(now: Bool = false) {
+        guard let graphID = activeGraph?.id, doc != nil else { return }
+        docPersistTask?.cancel()
+        guard !now else { writeDocSnapshot(graphID); return }
+        docPersistTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.writeDocSnapshot(graphID)
+        }
+    }
+
+    private func writeDocSnapshot(_ graphID: String) {
+        guard let doc else { return }
+        LocalStore.save(RDocResponse(version: version, doc: doc), "doc-\(graphID).json")
+    }
+
     private func persistOutbox() {
         guard let graphID = activeGraph?.id else { return }
         LocalStore.save(outbox, outboxKey(graphID))
@@ -2257,6 +2298,15 @@ final class AppModel {
     private func loadOutbox() {
         guard let graphID = activeGraph?.id else { outbox = []; return }
         outbox = LocalStore.load([Op].self, outboxKey(graphID)) ?? []
+    }
+
+    /// Leaving the foreground is the last moment before a possible cold start (iOS kills
+    /// backgrounded apps freely) — commit the open line and write the offline snapshot now
+    /// rather than on the debounce.
+    func onBackground() {
+        flushCurrent()
+        persistDoc(now: true)
+        persistOutbox()
     }
 
     /// Retry pending sends + refresh when the app returns to the foreground.

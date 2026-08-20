@@ -15,6 +15,17 @@ struct JournalView: View {
         return model.journalDays.filter { $0.date <= now }
     }
 
+    /// The bullets shown under one date. `day.ids` holds a single node in the normal case; it
+    /// holds two only while a day another device created for the same date waits to be merged
+    /// server-side — rendering the union keeps the date from appearing twice without hiding
+    /// whatever was typed into the copy that loses.
+    private func rows(_ doc: RDoc, of day: JournalDay) -> [OutlineRowItem] {
+        guard day.ids.count > 1 else { return visibleRows(doc, from: day.id) }
+        var out: [OutlineRowItem] = []
+        for id in day.ids { out.append(contentsOf: visibleRows(doc, from: id)) }
+        return out
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             Group {
@@ -30,7 +41,7 @@ struct JournalView: View {
                         List {
                             ForEach(days) { day in
                                 Section {
-                                    ForEach(visibleRows(doc, from: day.id)) { row in
+                                    ForEach(rows(doc, of: day)) { row in
                                         OutlineRow(id: row.id, node: doc.nodes[row.id])
                                             .listRowInsets(rzRowInsets(depth: row.depth, skin: model.skin))
                                             .listRowSeparator(.hidden)

@@ -22,8 +22,11 @@ struct RhizomeApp: App {
                 model.onForeground()               // reconnect + flush the offline queue
                 Task { await model.unlock() }       // prompt Face ID if we're locked
             case .background:
+                model.onBackground()                // commit the open line + snapshot for a cold start
                 model.lockIfEnabled()               // re-lock when backgrounded
                 model.refreshWidgetSnapshot()        // publish the latest items (incl. just-made edits)
+            case .inactive:
+                model.persistDoc(now: true)         // app switcher / interruption — cheap insurance
             default:
                 break
             }

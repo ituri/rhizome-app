@@ -193,6 +193,9 @@ public struct RDoc: Codable, Sendable {
 public struct RDocResponse: Codable, Sendable {
     public var version: Int
     public var doc: RDoc
+
+    // memberwise inits are internal — the app builds one of these to cache the live doc
+    public init(version: Int, doc: RDoc) { self.version = version; self.doc = doc }
 }
 
 // MARK: - API client

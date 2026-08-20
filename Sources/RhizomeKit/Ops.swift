@@ -133,25 +133,38 @@ extension RDoc {
     /// Replay queued (un-acked) ops onto a freshly fetched server doc so the user's pending
     /// offline edits stay visible instead of being clobbered by the reload. Idempotent and
     /// tolerant of missing nodes — the authoritative merge still happens server-side.
+    ///
+    /// An insert whose parent is missing used to land in `nodes` attached to nothing: the
+    /// bullet existed but no view could reach it, so a note typed offline simply vanished
+    /// until the next reload. That happens for real — the server merges duplicate journal
+    /// days, so an op still queued against *this* device's copy of today points at a node
+    /// the fetched doc no longer has. Such a node (and everything queued under it) is now
+    /// skipped instead: it stays in the outbox, and the server — which re-points ops parented
+    /// to a merged-away day — files it correctly on the next drain.
     public mutating func apply(_ ops: [Op]) {
+        var unplaced: Set<String> = []   // nodes we could not attach; their later ops wait too
         for op in ops {
             switch op.kind {
             case "insert":
                 if nodes[op.node] != nil { break }
+                let parent = op.parent ?? root
+                guard nodes[parent] != nil, !unplaced.contains(parent) else { unplaced.insert(op.node); break }
                 var n = RNode()
                 if let data = op.data { n.applyFields(data) }
                 if n.children == nil { n.children = [] }
                 nodes[op.node] = n
-                insert(op.node, under: op.parent ?? root, at: op.ord)
+                insert(op.node, under: parent, at: op.ord)
             case "update":
-                guard nodes[op.node] != nil else { break }
+                guard !unplaced.contains(op.node), nodes[op.node] != nil else { break }
                 if let patch = op.patch { nodes[op.node]!.applyFields(patch) }
                 if let unset = op.unset { for k in unset { nodes[op.node]!.unset(k) } }
             case "move":
-                guard nodes[op.node] != nil, let parent = op.parent, nodes[parent] != nil else { break }
+                guard !unplaced.contains(op.node), nodes[op.node] != nil,
+                      let parent = op.parent, nodes[parent] != nil, !unplaced.contains(parent) else { break }
                 detach(op.node)
                 insert(op.node, under: parent, at: op.ord)
             case "delete":
+                unplaced.remove(op.node)
                 for id in subtreeIDs(op.node) { nodes[id] = nil }
                 detach(op.node)
             default: break
