@@ -400,6 +400,7 @@ final class AppModel {
     }
 
     func selectGraph(_ id: String) async {
+        persistDoc(now: true)  // flush this graph's snapshot before `doc` becomes another graph's
         persistOutbox()        // save the current graph's pending edits (under its id)
         activeGraphID = id
         loadOutbox()           // load the new graph's queue
@@ -1798,9 +1799,10 @@ final class AppModel {
         return String(format: "%02d:%02d ", p.hour ?? 0, p.minute ?? 0)
     }
 
-    private func insert(parent: String, ord: Int, format: String? = nil) -> String {
+    @discardableResult
+    private func insert(parent: String, ord: Int, format: String? = nil, text presetText: String? = nil) -> String {
         let id = clock.newID()
-        let text = Self.escapeHTML(logStamp(for: parent))
+        let text = presetText ?? Self.escapeHTML(logStamp(for: parent))
         doc?.nodes[id] = RNode(text: text, children: [], format: format)
         if doc?.nodes[parent]?.children == nil { doc?.nodes[parent]?.children = [] }
         let clamped = min(ord, doc?.nodes[parent]?.children?.count ?? 0)
@@ -1935,8 +1937,33 @@ final class AppModel {
             try await api.capture(line, deviceName: deviceName, bullet: captureBullet)
             await loadDoc()
         } catch {
-            errorMessage = String(describing: error)
+            // Quick capture was the one writing path that went straight to the server, with no
+            // queue behind it: offline, the note was gone the moment the sheet closed (the field
+            // is cleared at the call site) and all the user got was an error string. Everything
+            // else in the app survives a week in a fjord; this now does too.
+            captureLocally(line)
+            isOffline = true
         }
+    }
+
+    /// Build the capture the server would have built — today → capture bullet → the line — out
+    /// of ordinary insert ops, so it rides the outbox like every other edit. Deliberately does
+    /// *not* prune the day's empty starter bullet the way the server's `captureText` does: a
+    /// blank line is worth less than the risk of dropping one someone is typing into.
+    private func captureLocally(_ line: String) {
+        ensureToday()
+        let now = Date()
+        guard let day = journalDays.first(where: { Calendar.current.isDate($0.date, inSameDayAs: now) })?.id,
+              let doc else { return }
+        let want = captureBullet.trimmingCharacters(in: .whitespaces).lowercased()
+        let bullet = (doc.nodes[day]?.children ?? []).first {
+            RichText.plain(doc.nodes[$0]?.text ?? "", doc: doc)
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == want
+        } ?? insert(parent: day, ord: doc.nodes[day]?.children?.count ?? 0,
+                    text: Self.escapeHTML(captureBullet))
+        let ord = self.doc?.nodes[bullet]?.children?.count ?? 0
+        insert(parent: bullet, ord: ord, text: Self.escapeHTML(line))
+        refreshWidgetSnapshot()
     }
 
     /// Handle a `rhizome://` deep link (e.g. from the Home Screen widget).
@@ -2285,8 +2312,12 @@ final class AppModel {
         }
     }
 
+    /// Writing `doc` under a graph id only makes sense while that graph is still the active one:
+    /// switching graphs replaces `doc` wholesale, and a debounce that fired afterwards would
+    /// stamp the new graph's document into the old graph's snapshot file — which the old graph
+    /// would then boot from offline. Re-check at write time, not at schedule time.
     private func writeDocSnapshot(_ graphID: String) {
-        guard let doc else { return }
+        guard let doc, activeGraph?.id == graphID else { return }
         LocalStore.save(RDocResponse(version: version, doc: doc), "doc-\(graphID).json")
     }
 
