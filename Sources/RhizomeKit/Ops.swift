@@ -88,6 +88,14 @@ public struct Clock: Sendable {
     public func newID() -> String {
         String((0..<12).map { _ in Self.alphabet.randomElement()! })
     }
+
+    /// The wall-clock millisecond an op was made, read back out of its stamp. An op carries no
+    /// separate timestamp, but the HLC leads with one — and for a queued op that is the only
+    /// record of *when* the user typed, since the server stamps `m` at arrival, not at authorship.
+    public static func millis(ofStamp hlc: String) -> Double? {
+        guard let head = hlc.split(separator: ":").first, let ms = Double(head), ms > 0 else { return nil }
+        return ms
+    }
 }
 
 // MARK: - Optimistic replay
@@ -152,17 +160,25 @@ extension RDoc {
                 var n = RNode()
                 if let data = op.data { n.applyFields(data) }
                 if n.children == nil { n.children = [] }
+                // an insert op carries text, not timestamps — without this the replayed node has
+                // no `m` at all and everything that ranks by edit time (Pages' "most recently
+                // edited") behaves as if the page had never been touched
+                let authored = Clock.millis(ofStamp: op.hlc)
+                if n.c == nil { n.c = authored }
+                if n.m == nil { n.m = authored }
                 nodes[op.node] = n
                 insert(op.node, under: parent, at: op.ord)
             case "update":
                 guard !unplaced.contains(op.node), nodes[op.node] != nil else { break }
                 if let patch = op.patch { nodes[op.node]!.applyFields(patch) }
                 if let unset = op.unset { for k in unset { nodes[op.node]!.unset(k) } }
+                touch(op)
             case "move":
                 guard !unplaced.contains(op.node), nodes[op.node] != nil,
                       let parent = op.parent, nodes[parent] != nil, !unplaced.contains(parent) else { break }
                 detach(op.node)
                 insert(op.node, under: parent, at: op.ord)
+                touch(op)
             case "delete":
                 unplaced.remove(op.node)
                 for id in subtreeIDs(op.node) { nodes[id] = nil }
@@ -170,6 +186,14 @@ extension RDoc {
             default: break
             }
         }
+    }
+
+    /// Carry a replayed edit's authorship time onto the node, so a pending offline edit counts
+    /// as an edit. The server does the same on arrival (with its own clock); replaying uses the
+    /// op's own stamp, which for a queue that sat offline for hours is the honest answer.
+    private mutating func touch(_ op: Op) {
+        guard let ms = Clock.millis(ofStamp: op.hlc), ms > (nodes[op.node]?.m ?? 0) else { return }
+        nodes[op.node]?.m = ms
     }
 
     private mutating func insert(_ id: String, under parent: String, at ord: Int?) {
