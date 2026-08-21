@@ -500,8 +500,36 @@ final class AppModel {
 
     /// The editor produced a new source string for the current row → buffer + debounce-sync.
     func onEditorText(_ source: String) {
+        if let stamped = stampedLogSource(source) {
+            editText = stamped
+            flushCurrent()      // commit at once — the stamp must not depend on the debounce
+            editorReload?()     // re-render with the stamp, caret behind it
+            return
+        }
         editText = source
         scheduleFlush()
+    }
+
+    /// A blank bullet under a `#Log` parent gets its `HH:mm` the moment REAL content lands in it,
+    /// not when it was created. Bullets born from the Return key are stamped on insert (see
+    /// `logStamp`), but the ones the daily template seeds copy the template's empty text — and the
+    /// day itself is created the first time the app opens, which may be hours before anything is
+    /// written into it. Returns the stamped source, or nil when nothing should change.
+    private func stampedLogSource(_ source: String) -> String? {
+        guard logTimestamp, let id = editingID, let parent = parentMap[id], isLogBullet(parent) else { return nil }
+        // only while the row is still blank in the doc — this is its first content
+        guard RichText.plain(doc?.nodes[id]?.text ?? "", doc: doc)
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        // a revealed block marker ("# ", "> ") stays in front: the stamp belongs to the text
+        var prefix = "", body = source
+        if let sp = source.firstIndex(of: " "), sp != source.startIndex,
+           Self.markFormats[String(source[..<sp])] != nil {
+            prefix = String(source[...sp]); body = String(source[source.index(after: sp)...])
+        }
+        let plain = RichText.plain(body, doc: doc)
+        guard !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              plain.range(of: #"^\d{2}:\d{2}\s"#, options: .regularExpression) == nil else { return nil }
+        return prefix + Self.escapeHTML(logStamp(for: parent)) + body
     }
 
     private func scheduleFlush() {
