@@ -2094,13 +2094,38 @@ final class AppModel {
         ensuredDay = cd
     }
 
+    private static let dailyTag = "#daily-template"
+
+    /// The bullet whose children are the daily template. Plenty of bullets only MENTION the tag
+    /// (the help page, a roadmap entry), so the template is the one that IS the tag and has
+    /// children — and the pick must not depend on dictionary order: `nodes.first(where:)` walks a
+    /// Swift Dictionary, whose order is randomly seeded per process, so a childless note that
+    /// merely mentioned the tag silently won the race on 3 of 8 days (2026-08-24). Ordering rule
+    /// mirrors the web/server: tag-only text first, then oldest, then id.
+    private func dailyTemplateID(excluding dayID: String) -> String? {
+        guard let doc else { return nil }
+        let tagOnly = { (n: RNode) in
+            RichText.plain(n.text ?? "", doc: doc)
+                .replacingOccurrences(of: Self.dailyTag, with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let cands = doc.nodes.filter { id, n in
+            id != dayID
+                && RichText.plain(n.text ?? "", doc: doc).contains(Self.dailyTag)
+                && !(n.children ?? []).isEmpty
+        }
+        return cands.min { a, b in
+            if tagOnly(a.value) != tagOnly(b.value) { return tagOnly(a.value) }
+            if (a.value.c ?? 0) != (b.value.c ?? 0) { return (a.value.c ?? 0) < (b.value.c ?? 0) }
+            return a.key < b.key
+        }?.key
+    }
+
     /// Deep-copy the children of the bullet tagged `#daily-template` into a fresh journal day.
     /// Returns false when no template exists (caller falls back to the empty starter bullet).
     private func applyDailyTemplate(to dayID: String) -> Bool {
-        guard let doc,
-              let tpl = doc.nodes.first(where: { RichText.plain($0.value.text ?? "", doc: doc).contains("#daily-template") })?.key,
-              tpl != dayID,
-              let kids = doc.nodes[tpl]?.children, !kids.isEmpty else { return false }
+        guard let tpl = dailyTemplateID(excluding: dayID),
+              let kids = doc?.nodes[tpl]?.children, !kids.isEmpty else { return false }
         for child in kids { copySubtree(child, into: dayID) }
         return true
     }
