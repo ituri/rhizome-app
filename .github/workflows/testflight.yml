@@ -31,14 +31,25 @@ on:
 
 jobs:
   testflight:
-    runs-on: macos-26        # ships Xcode 26 / the iOS 26 SDK the app targets
+    # App Store Connect requires the iOS 27 SDK (Xcode 27) for uploads from April 2027 (ITMS-90725).
+    # The macos-26 image stops at Xcode 26.x, so build on GitHub's Xcode 27 image. The app still
+    # targets iOS 26 as its minimum; only the SDK it is built against changes.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
+      # Newest released Xcode on the image: skip betas and release candidates (the image ships
+      # e.g. Xcode_27.3_Release_Candidate.app), compare real versions instead of file names.
       - name: Select newest Xcode
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          XCODE=$(for x in /Applications/Xcode*.app; do
+            r=$(readlink -f "$x")
+            case "$r" in *[Bb]eta*|*Release_Candidate*) continue ;; esac
+            echo "$(defaults read "$r/Contents/Info" CFBundleShortVersionString) $r"
+          done | sort -uV | tail -1 | cut -d' ' -f2-)
+          sudo xcode-select -s "$XCODE"
           xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
 
       - name: Install xtool
         run: brew install xtool-org/tap/xtool

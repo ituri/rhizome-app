@@ -2,8 +2,9 @@
 
 You develop on Linux with xtool, but TestFlight needs a **distribution-signed build uploaded to
 App Store Connect** — which only Apple's tooling does. The pipeline in
-`.github/workflows/testflight.yml` runs that part on a **GitHub Actions `macos-26` runner** (it ships
-Xcode 26 / the iOS 26 SDK the app targets), so you still don't need to own a Mac. It:
+`.github/workflows/testflight.yml` runs that part on a **GitHub Actions `xcode-27` runner** (it ships
+Xcode 27 / the iOS 27 SDK, which App Store Connect requires for uploads from April 2027; the app
+still targets iOS 26), so you still don't need to own a Mac. It:
 
 1. `xtool dev generate-xcode-project` → an Xcode project,
 2. `xcodebuild archive` + `-exportArchive` with **automatic ("cloud") signing**,
