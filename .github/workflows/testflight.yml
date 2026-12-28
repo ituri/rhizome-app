@@ -44,7 +44,7 @@ jobs:
         run: |
           XCODE=$(for x in /Applications/Xcode*.app; do
             r=$(readlink -f "$x")
-            case "$r" in *[Bb]eta*|*Release_Candidate*) continue ;; esac
+            if echo "$r" | grep -qiE "beta|release_candidate"; then continue; fi
             echo "$(defaults read "$r/Contents/Info" CFBundleShortVersionString) $r"
           done | sort -uV | tail -1 | cut -d' ' -f2-)
           sudo xcode-select -s "$XCODE"
