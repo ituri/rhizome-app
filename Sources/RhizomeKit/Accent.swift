@@ -46,27 +46,28 @@ public enum RZSkin: String, CaseIterable, Identifiable, Sendable {
     public var lineHeight: Double { self == .roam ? 1.5 : 1.275 }
 
     /// Page/day titles: web `.zoom-title` is 36px at a 14px body (2.57×) in Inter **500** for Roam;
-    /// Paper keeps its 1.74× bold heading. Capped so a large body size can't produce a title that
-    /// no longer fits a phone.
+    /// Paper keeps its 1.74× bold heading. Capped at 28 pt, the iOS Title 1 size: the desktop's
+    /// 36px heading took a third of an iPhone's width per line and pushed the notes off screen.
     public var titleScale: Double { self == .roam ? 2.57 : 1.74 }
-    public var titleCap: Double { self == .roam ? 40 : 34 }
+    public var titleCap: Double { 28 }
     /// Per-level outline indent — the web's `--indent` (32px desktop, 26px on a phone-sized
     /// viewport). The step MUST clear the bullet column (14pt dot frame + 8pt gap = 22pt),
     /// otherwise a child's bullet lands left of its parent's first letter and the nesting is
     /// unreadable — which is exactly what the old 18/26 pair did.
-    public var indent: Double { self == .roam ? 32 : 26 }
+    public var indent: Double { 26 }   // the web's phone value, for both skins
     /// Bullet dot diameter, drawn as an exact circle — web `.bullet .dot` is 7px; Paper keeps the
     /// app's smaller dot.
     public var dotSize: Double { self == .roam ? 7 : 4 }
     /// Vertical padding around an outline row — web `.content { padding: 3px 0 }`; Paper keeps the
     /// app's roomier rows, since its line height carries less of the rhythm.
     public var rowPadding: Double { self == .roam ? 3 : 5 }
-    /// Space under a page/day title — web `.day-title { margin: 0 0 12px }`.
-    public var titleGap: Double { self == .roam ? 12 : 2 }
+    /// Space under a page/day title — web `.day-title { margin: 0 0 12px }`, halved on the phone.
+    public var titleGap: Double { self == .roam ? 6 : 2 }
     /// Space above a day title in the journal. Roam separates days generously (web
     /// `.day-section + .day-section { padding-top: 32px }`, on top of a 46px margin); a List section
-    /// already inserts some of that, so this is the remainder rather than the raw CSS number.
-    public var sectionGap: Double { self == .roam ? 24 : 8 }
+    /// already inserts some of that, so this is the remainder rather than the raw CSS number —
+    /// kept smaller on the phone, where the List's own section spacing already separates days.
+    public var sectionGap: Double { self == .roam ? 12 : 8 }
 }
 
 /// Which typeface the outline text uses — mirrors the web app's `[data-font]` options (Inter,

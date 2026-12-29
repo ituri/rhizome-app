@@ -22,6 +22,9 @@ struct ContentView: View {
                 Tab("Assets", systemImage: "photo.on.rectangle") { AssetsView() }
                 Tab("Search", systemImage: "magnifyingglass", role: .search) { SearchView() }
             }
+            // iOS 26: the tab bar shrinks to a small pill while you scroll down and comes back on
+            // scrolling up — the system's own way to give content more room (HIG, Tab bars).
+            .tabBarMinimizeBehavior(.onScrollDown)
             .overlay { if model.appLock && model.locked { LockView() } }
             // widget deep link (rhizome://capture) → the same quick-capture sheet as the + button,
             // available whichever tab is showing. onAppear covers a cold launch by the widget.
