@@ -2361,6 +2361,7 @@ final class AppModel {
     var liveConnected = false      // the SSE stream is open
     var lastSyncError: String?
     var pendingOpCount: Int { outbox.count }
+    var showSyncStats = false      // the toolbar cloud was tapped → stats sheet (ContentView)
 
     /// "Sync now" from the popover: flush the queue and refetch the doc.
     func syncNow() async {

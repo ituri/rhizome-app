@@ -68,6 +68,14 @@ struct ContentView: View {
                     Text(TemplateVars.unescape(req.questions[0]))
                 }
             }
+            // tapping the toolbar cloud (SyncIndicator) — a sheet from the root, because a
+            // popover anchored inside a toolbar item never presented on iOS 26
+            .sheet(isPresented: Binding(get: { model.showSyncStats },
+                                        set: { model.showSyncStats = $0 })) {
+                SyncStatsView()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .onChange(of: model.pendingCapture) { _, want in if want { consumeCapture() } }
             .onAppear { if model.pendingCapture { consumeCapture() } }
         }

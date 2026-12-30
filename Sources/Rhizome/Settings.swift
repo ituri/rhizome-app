@@ -2,17 +2,16 @@ import SwiftUI
 import RhizomeKit
 
 /// The toolbar sync-status glyph: spinner while saving, cloud when synced, a warning if the
-/// last save failed. Tapping it opens a popover with sync statistics and "Sync now".
+/// last save failed. Tapping it opens a sheet with sync statistics and "Sync now".
 struct SyncIndicator: View {
     @Environment(AppModel.self) private var model
-    @State private var showStats = false
     var body: some View {
-        Button { showStats = true } label: { glyph }
-            .accessibilityLabel("Sync status")
-            .popover(isPresented: $showStats) {
-                SyncStatsView()
-                    .presentationCompactAdaptation(.popover)
-            }
+        Button { model.showSyncStats = true } label: {
+            // fixed frame: the glyph swaps between a spinner and images, and a tap target that
+            // changes identity mid-tap is easy to miss
+            glyph.frame(width: 28, height: 28).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Sync status")
     }
 
     @ViewBuilder private var glyph: some View {
@@ -86,8 +85,8 @@ struct SyncStatsView: View {
                 .buttonStyle(.bordered)
                 .disabled(working)
             }
-            .padding(16)
-            .frame(minWidth: 290)
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
