@@ -1462,7 +1462,27 @@ final class AppModel {
 
     /// Mark the reference index dirty — called from `send`, the funnel every doc mutation
     /// passes through, and from `reindex` when the doc is reloaded wholesale.
-    private func invalidateRefIndex() { refIndexStale = true }
+    private func invalidateRefIndex() { refIndexStale = true; docRevision &+= 1 }
+
+    // MARK: - Live queries
+
+    /// Bumped on every doc mutation (alongside the ref index) — the live-query cache key.
+    @ObservationIgnored private var docRevision = 0
+    @ObservationIgnored private var queryCache: [String: (rev: Int, text: String, result: LiveQueryResult)] = [:]
+
+    /// The evaluated `{{query:…}}` in block `id`, cached per doc revision and query text. Like
+    /// `refIndex`, a cached result is kept while a bullet has focus: re-running every query on
+    /// screen after each debounced keystroke flush would put doc-wide passes on the typing path.
+    /// The block's own text is part of the key, so editing the query itself always re-runs it.
+    func liveQuery(_ id: String, text: String) -> LiveQueryResult {
+        guard let doc else { return LiveQueryResult() }
+        if let c = queryCache[id], c.text == text, c.rev == docRevision || editingID != nil { return c.result }
+        // a fresh engine per evaluation: holding one would pin a copy of the doc, and the next
+        // edit would then copy the whole node dictionary (copy-on-write)
+        let result = LiveQueryEngine(doc: doc, parentMap: parentMap).run(text: text, selfID: id)
+        queryCache[id] = (docRevision, text, result)
+        return result
+    }
 
     /// Backlinks for every page at once. The Journal asks for the references of EVERY day it
     /// renders, so deriving them per day meant a full `doc.nodes` pass per day; this is a single
@@ -2182,26 +2202,34 @@ final class AppModel {
     private func applyDailyTemplate(to dayID: String) -> Bool {
         guard let tpl = dailyTemplateID(excluding: dayID),
               let kids = doc?.nodes[tpl]?.children, !kids.isEmpty else { return false }
-        for child in kids { copySubtree(child, into: dayID) }
+        let base = doc?.nodes[dayID]?.cd ?? ""
+        for child in kids { copySubtree(child, into: dayID, templateBase: base) }
         return true
     }
 
     /// Recursive copy with per-node insert ops (parents before children, like the web's
     /// cloneSubtree) — text, note, format and done travel; ids are fresh.
-    private func copySubtree(_ srcID: String, into parent: String) {
+    /// With `templateBase` (the new day's `yyyy-MM-dd`) the template variables are expanded.
+    private func copySubtree(_ srcID: String, into parent: String, templateBase: String? = nil) {
         guard let src = doc?.nodes[srcID] else { return }
         let id = clock.newID()
-        doc?.nodes[id] = RNode(text: src.text, note: src.note, children: [], done: src.done, format: src.format)
+        var text = src.text
+        if let base = templateBase, !base.isEmpty, let t = text, TemplateVars.contains(t) {
+            text = TemplateVars.expand(t, baseISO: base) { iso in
+                self.doc?.nodes.first(where: { $0.value.cal == "day" && $0.value.cd == iso })?.key
+            }
+        }
+        doc?.nodes[id] = RNode(text: text, note: src.note, children: [], done: src.done, format: src.format)
         if doc?.nodes[parent]?.children == nil { doc?.nodes[parent]?.children = [] }
         let ord = doc?.nodes[parent]?.children?.count ?? 0
         doc?.nodes[parent]?.children?.append(id)
         parentMap[id] = parent
-        var data: [String: JSONValue] = ["text": .string(src.text ?? "")]
+        var data: [String: JSONValue] = ["text": .string(text ?? "")]
         if let note = src.note { data["note"] = .string(note) }
         if let format = src.format { data["format"] = .string(format) }
         if src.done == true { data["done"] = .bool(true) }
         send([Op(kind: "insert", node: id, hlc: clock.stamp(), parent: parent, ord: ord, data: data)])
-        for child in src.children ?? [] { copySubtree(child, into: id) }
+        for child in src.children ?? [] { copySubtree(child, into: id, templateBase: templateBase) }
     }
 
     private func childCalNode(of parent: String, cal: String, match: (RNode) -> Bool, fallbackText: String) -> String? {
