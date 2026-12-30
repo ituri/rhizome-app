@@ -171,6 +171,11 @@ public struct RNode: Codable, Sendable {
     public var cy: Int?        // calendar year on year nodes
     public var m: Double?      // last-modified, ms since epoch (server-set)
     public var c: Double?      // created, ms since epoch (server-set)
+    /// A mirror bullet shows another node's content: the target id (web `mirror`). Read by the
+    /// live-query engine, which matches a mirror on its target's content like the web does.
+    public var mirror: String? = nil
+    /// Block comments (web `comments`); only their presence matters here (`{has:comment}`).
+    public var comments: [JSONValue]? = nil
 
     public init(
         text: String? = nil, note: String? = nil, children: [String]? = nil,

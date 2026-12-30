@@ -1462,7 +1462,27 @@ final class AppModel {
 
     /// Mark the reference index dirty — called from `send`, the funnel every doc mutation
     /// passes through, and from `reindex` when the doc is reloaded wholesale.
-    private func invalidateRefIndex() { refIndexStale = true }
+    private func invalidateRefIndex() { refIndexStale = true; docRevision &+= 1 }
+
+    // MARK: - Live queries
+
+    /// Bumped on every doc mutation (alongside the ref index) — the live-query cache key.
+    @ObservationIgnored private var docRevision = 0
+    @ObservationIgnored private var queryCache: [String: (rev: Int, text: String, result: LiveQueryResult)] = [:]
+
+    /// The evaluated `{{query:…}}` in block `id`, cached per doc revision and query text. Like
+    /// `refIndex`, a cached result is kept while a bullet has focus: re-running every query on
+    /// screen after each debounced keystroke flush would put doc-wide passes on the typing path.
+    /// The block's own text is part of the key, so editing the query itself always re-runs it.
+    func liveQuery(_ id: String, text: String) -> LiveQueryResult {
+        guard let doc else { return LiveQueryResult() }
+        if let c = queryCache[id], c.text == text, c.rev == docRevision || editingID != nil { return c.result }
+        // a fresh engine per evaluation: holding one would pin a copy of the doc, and the next
+        // edit would then copy the whole node dictionary (copy-on-write)
+        let result = LiveQueryEngine(doc: doc, parentMap: parentMap).run(text: text, selfID: id)
+        queryCache[id] = (docRevision, text, result)
+        return result
+    }
 
     /// Backlinks for every page at once. The Journal asks for the references of EVERY day it
     /// renders, so deriving them per day meant a full `doc.nodes` pass per day; this is a single

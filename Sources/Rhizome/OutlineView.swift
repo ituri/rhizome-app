@@ -222,6 +222,9 @@ struct OutlineRow: View {
                 if model.editingID != id, (node?.text ?? "").contains("{{table}}") {
                     TableBlockView(rootID: id)   // web parity: children rendered as a Roam table
                 }
+                if model.editingID != id, (node?.text ?? "").contains("{{query:") {
+                    QueryBlockView(id: id, text: node?.text ?? "")   // web parity: live query results
+                }
             }
         }
         .fullScreenCover(item: $viewer) { v in ImageViewer(url: v.url) }
