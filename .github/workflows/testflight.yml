@@ -100,6 +100,19 @@ jobs:
           echo "build=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
           echo "version $MARKETING ($GITHUB_RUN_NUMBER)"
 
+      # xtool writes literal CFBundleShortVersionString/CFBundleVersion (1.0.0 and its own
+      # counter) into the generated Info.plists, so the MARKETING_VERSION/CURRENT_PROJECT_VERSION
+      # passed to xcodebuild never reached the app. Stamp the real values into every target's plist.
+      - name: Stamp version into Info.plists
+        run: |
+          find xtool/.xtool-tmp -name '*Info.plist' -not -path '*/.build/*' -not -path '*.xcodeproj/*' | while read -r f; do
+            for k in CFBundleShortVersionString:${{ steps.ver.outputs.marketing }} CFBundleVersion:${{ steps.ver.outputs.build }}; do
+              /usr/libexec/PlistBuddy -c "Set :${k%%:*} ${k#*:}" "$f" 2>/dev/null \
+                || /usr/libexec/PlistBuddy -c "Add :${k%%:*} string ${k#*:}" "$f"
+            done
+            echo "$f → $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$f") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$f"))"
+          done
+
       - name: Write App Store Connect API key
         run: |
           echo "${{ secrets.ASC_KEY_P8_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/asc.p8"
@@ -189,6 +202,12 @@ jobs:
 
       - name: Upload to TestFlight
         run: |
+          # fail early if the app's version isn't the one this run computed
+          IPA="$(ls build/export/*.ipa | head -1)"
+          V=$(unzip -p "$IPA" 'Payload/*.app/Info.plist' | plutil -extract CFBundleShortVersionString raw -o - -)
+          B=$(unzip -p "$IPA" 'Payload/*.app/Info.plist' | plutil -extract CFBundleVersion raw -o - -)
+          echo "IPA version $V ($B)"
+          [ "$V" = "${{ steps.ver.outputs.marketing }}" ] && [ "$B" = "${{ steps.ver.outputs.build }}" ] || { echo "::error::IPA has $V ($B)"; exit 1; }
           xcrun altool --upload-app -t ios \
             -f "$(ls build/export/*.ipa | head -1)" \
             --apiKey "${{ secrets.ASC_KEY_ID }}" \
