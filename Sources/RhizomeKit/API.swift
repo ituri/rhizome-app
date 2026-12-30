@@ -220,6 +220,31 @@ public struct RhizomeAPI: Sendable {
         return try JSONDecoder().decode(Wrapper.self, from: data).user
     }
 
+    /// What sign-in the server offers before anyone is signed in: the external provider's name
+    /// (e.g. "Pocket ID") when single sign-on is configured, else nil.
+    public func signInOptions() async throws -> String? {
+        struct OIDC: Decodable { let name: String }
+        struct Auth: Decodable { let oidc: OIDC? }
+        return try JSONDecoder().decode(Auth.self, from: try await get("api/auth")).oidc?.name
+    }
+
+    /// The URL that starts single sign-on for the app; `challenge` is the base64url SHA-256 of a
+    /// verifier only the app knows. The server answers at the end with rhizome://oidc?code=….
+    public func oidcStartURL(challenge: String) -> URL {
+        var c = URLComponents(url: baseURL.appendingPathComponent("api/oidc/login"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [URLQueryItem(name: "app", value: challenge)]
+        return c.url!
+    }
+
+    /// Trade the single-use code from rhizome://oidc plus the verifier for a normal session (the
+    /// server sets the rz_session cookie on this response, like a password login).
+    public func oidcExchange(code: String, verifier: String) async throws -> RUser {
+        struct Body: Encodable { let code: String; let verifier: String }
+        struct Wrapper: Decodable { let user: RUser }
+        let data = try await post("api/oidc/exchange", body: Body(code: code, verifier: verifier))
+        return try JSONDecoder().decode(Wrapper.self, from: data).user
+    }
+
     public func logout() async throws {
         _ = try await post("api/logout", body: [String: String]())
     }

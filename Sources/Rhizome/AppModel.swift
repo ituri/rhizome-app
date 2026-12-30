@@ -5,6 +5,8 @@ import UIKit
 import Network
 import CoreLocation
 import LocalAuthentication
+import CryptoKit
+import AuthenticationServices
 import WidgetKit
 import RhizomeKit
 
@@ -355,6 +357,60 @@ final class AppModel {
             await adopt(user: user, graphs: me.graphs ?? [], api: api)
         } catch {
             errorMessage = String(describing: error)
+        }
+    }
+
+    /// The single-sign-on provider the entered server offers ("Pocket ID"), nil if none or unknown.
+    var ssoName: String?
+
+    /// Ask the entered server whether it offers single sign-on (shown as a second button).
+    func refreshSignInOptions() async {
+        guard let api else { ssoName = nil; return }
+        ssoName = try? await api.signInOptions()
+    }
+
+    /// Single sign-on: the provider's page opens in a web authentication session (passkeys work
+    /// there), the server sends back a single-use code, and the verifier generated here turns it
+    /// into a normal session. `authenticate` is SwiftUI's WebAuthenticationSession.
+    func signInWithSSO(_ authenticate: (URL) async throws -> URL) async {
+        guard let api else { errorMessage = "Enter a valid server URL"; return }
+        busy = true; errorMessage = nil
+        defer { busy = false }
+        let verifier = Self.randomToken()
+        let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
+        do {
+            let back = try await authenticate(api.oidcStartURL(challenge: challenge))
+            let items = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if let err = items.first(where: { $0.name == "error" })?.value {
+                errorMessage = Self.ssoError(err, name: ssoName ?? "single sign-on"); return
+            }
+            guard let code = items.first(where: { $0.name == "code" })?.value else {
+                errorMessage = "Sign-in failed. Try again."; return
+            }
+            let user = try await api.oidcExchange(code: code, verifier: verifier)
+            let me = try await api.me()
+            applyPrefs(me)
+            await adopt(user: user, graphs: me.graphs ?? [], api: api)
+        } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
+            return   // the user closed the sheet — not an error
+        } catch {
+            errorMessage = String(describing: error)
+        }
+    }
+
+    private static func randomToken() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64URL
+    }
+
+    private static func ssoError(_ code: String, name: String) -> String {
+        switch code {
+        case "unlinked": "This \(name) account isn't linked to a Rhizome account yet. Sign in with your password once, then link it in the web app under Settings → Account."
+        case "denied": "The sign-in was cancelled."
+        case "locked": "This account is locked — try again later or ask an admin."
+        case "expired": "The sign-in took too long. Try again."
+        default: "Sign-in with \(name) failed. Try again or use your password."
         }
     }
 
@@ -2418,5 +2474,13 @@ final class AppModel {
             }
         }
         monitor.start(queue: DispatchQueue(label: "rhizome.net"))
+    }
+}
+
+extension Data {
+    /// base64url without padding (RFC 4648 §5), as PKCE and the server's codes use it.
+    var base64URL: String {
+        base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 }
