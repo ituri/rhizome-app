@@ -229,16 +229,72 @@ struct OutlineRow: View {
         }
         .fullScreenCover(item: $viewer) { v in ImageViewer(url: v.url) }
         .fullScreenCover(item: $fileViewer) { v in FilePreview(remoteURL: v.url, name: v.name) }
+        // selection mode: the whole row is one tap target that toggles it (links, editing and
+        // collapse are off until the selection is cleared)
+        .overlay {
+            if model.isSelecting {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.toggleSelected(id) }
+            }
+        }
+        .background {
+            if model.selectedIDs.contains(id) {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.rzAccent.opacity(0.14))
+                    .padding(.horizontal, -6)
+                    .padding(.vertical, -2)
+            }
+        }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button { model.toggleDone(id) } label: {
                 Label("Done", systemImage: "checkmark.circle")
             }
             .tint(.green)
+            Button { model.startSelection(id) } label: {
+                Label("Select", systemImage: "checklist")
+            }
+            .tint(.blue)
         }
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { model.delete(id) } label: {
                 Label("Delete", systemImage: "trash")
             }
+        }
+    }
+}
+
+/// The bulk-action bar of selection mode (shown in the KeyboardAccessory's place).
+struct SelectionBar: View {
+    let model: AppModel
+    @State private var confirmDelete = false
+    var body: some View {
+        HStack(spacing: 20) {
+            Text("\(model.selectedIDs.count) selected")
+                .font(.rz(15)).foregroundStyle(.secondary).monospacedDigit()
+            Spacer(minLength: 4)
+            Button { model.outdentSelection() } label: { Image(systemName: "arrow.left.to.line") }
+                .accessibilityLabel("Outdent")
+            Button { model.indentSelection() } label: { Image(systemName: "arrow.right.to.line") }
+                .accessibilityLabel("Indent")
+            Button { model.toggleDoneSelection() } label: { Image(systemName: "checkmark.circle") }
+                .accessibilityLabel("Complete")
+            Button { model.copySelection() } label: { Image(systemName: "doc.on.doc") }
+                .accessibilityLabel("Copy")
+            Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
+                .accessibilityLabel("Delete")
+                .tint(.red)
+            Button("Done") { model.clearSelection() }.fontWeight(.semibold)
+        }
+        .font(.system(size: 17))
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(.regularMaterial)
+        .tint(.rzAccent)
+        .confirmationDialog("Delete \(model.selectedIDs.count) bullets with their children?",
+                            isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { model.deleteSelection() }
+            Button("Cancel", role: .cancel) {}
         }
     }
 }
@@ -266,7 +322,7 @@ struct KeyboardAccessory: View {
     // hung off `bar` they'd be torn down mid-present.
     var body: some View {
         Group {
-            if model.editingID != nil { bar }
+            if model.editingID != nil { bar } else if model.isSelecting { SelectionBar(model: model) }
         }
         .confirmationDialog("Add attachment", isPresented: $showSourceDialog, titleVisibility: .visible) {
             Button("Take Photo") { showCamera = true }

@@ -639,6 +639,7 @@ final class AppModel {
     }
 
     func beginEdit(_ id: String) {
+        if !selectedIDs.isEmpty { selectedIDs = [] }   // editing ends selection mode
         if editingID != id { finalizeBlockMark(); flushCurrent() }
         editingID = id
         var text = doc?.nodes[id]?.text ?? ""
@@ -802,6 +803,7 @@ final class AppModel {
             SlashCommand(id: "today", label: "Today", icon: "calendar") { [weak self] in self?.insertTodayLink() },
             SlashCommand(id: "done", label: "Complete", icon: "checkmark.circle") { [weak self] in self?.toggleDone(id) },
             SlashCommand(id: "duplicate", label: "Duplicate", icon: "plus.square.on.square") { [weak self] in self?.duplicate(id) },
+            SlashCommand(id: "select", label: "Select", icon: "checklist") { [weak self] in self?.startSelection(id) },
             SlashCommand(id: "copylink", label: "Copy link", icon: "link") { [weak self] in self?.copyNodeLink(id) },
             SlashCommand(id: "delete", label: "Delete", icon: "trash") { [weak self] in self?.delete(id) },
         ] + templates().map { t in
@@ -1950,6 +1952,95 @@ final class AppModel {
         if editingID == id { editingID = nil }
         let ts = Int(Date().timeIntervalSince1970 * 1000)
         send([Op(kind: "delete", node: id, hlc: clock.stamp(), ts: ts)])
+    }
+
+    // MARK: - Multi-select
+
+    /// Bullets picked in selection mode (swipe → Select, or `/select`). Non-empty = selection
+    /// mode: a tap on a row toggles it and the bottom bar shows the bulk actions.
+    var selectedIDs: Set<String> = []
+    var isSelecting: Bool { !selectedIDs.isEmpty }
+
+    func startSelection(_ id: String) {
+        if editingID != nil { endEditing() }
+        selectedIDs = [id]
+        Haptics.impact(.medium)
+    }
+
+    func toggleSelected(_ id: String) {
+        if selectedIDs.contains(id) { selectedIDs.remove(id) } else { selectedIDs.insert(id) }
+        Haptics.impact(.light)
+    }
+
+    func clearSelection() { selectedIDs = [] }
+
+    /// The selected bullets in document order, without any whose ancestor is selected too
+    /// (that one already carries them along).
+    private func selectionRoots() -> [String] {
+        guard let doc else { return [] }
+        var out: [String] = []
+        func walk(_ id: String) {
+            for c in doc.nodes[id]?.children ?? [] {
+                if selectedIDs.contains(c) { out.append(c) } else { walk(c) }
+            }
+        }
+        walk(doc.root)
+        return out
+    }
+
+    /// Indent each selected bullet; a run of selected siblings moves together under the
+    /// bullet above the run (web behaviour). A run whose first bullet can't indent stays put.
+    func indentSelection() {
+        flushCurrent()
+        var stuck: Set<String> = []
+        for id in selectionRoots() {
+            guard let parent = parentMap[id], let sibs = doc?.nodes[parent]?.children,
+                  let idx = sibs.firstIndex(of: id) else { continue }
+            if idx == 0 || stuck.contains(sibs[idx - 1]) { stuck.insert(id); continue }
+            indent(id)
+        }
+        Haptics.impact(.light)
+    }
+
+    /// Outdent each selected bullet. Bottom-up, so siblings keep their order after the parent.
+    func outdentSelection() {
+        flushCurrent()
+        for id in selectionRoots().reversed() { outdent(id) }
+        Haptics.impact(.light)
+    }
+
+    /// Mark all done, or all not done if every selected bullet already is.
+    func toggleDoneSelection() {
+        flushCurrent()
+        let ids = selectionRoots()
+        let next = !ids.allSatisfy { doc?.nodes[$0]?.done ?? false }
+        var ops: [Op] = []
+        for id in ids where (doc?.nodes[id]?.done ?? false) != next {
+            doc?.nodes[id]?.done = next
+            ops.append(Op(kind: "update", node: id, hlc: clock.stamp(), patch: ["done": .bool(next)]))
+        }
+        if next { Haptics.success() } else { Haptics.impact(.light) }
+        if !ops.isEmpty { send(ops) }
+    }
+
+    /// Copy the selected bullets with their children as an indented plain-text list.
+    func copySelection() {
+        guard let doc else { return }
+        var lines: [String] = []
+        func emit(_ id: String, _ depth: Int) {
+            let text = RichText.plain(doc.nodes[id]?.text ?? "", doc: doc)
+            lines.append(String(repeating: "    ", count: depth) + "- " + text)
+            for c in doc.nodes[id]?.children ?? [] { emit(c, depth + 1) }
+        }
+        for id in selectionRoots() { emit(id, 0) }
+        UIPasteboard.general.string = lines.joined(separator: "\n")
+        Haptics.success()
+        clearSelection()
+    }
+
+    func deleteSelection() {
+        for id in selectionRoots() { delete(id) }
+        clearSelection()
     }
 
     /// Tab: become the last child of the previous sibling.
