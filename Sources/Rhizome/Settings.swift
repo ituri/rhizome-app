@@ -1,11 +1,21 @@
 import SwiftUI
 import RhizomeKit
 
-/// A small toolbar sync-status glyph: spinner while saving, cloud when synced,
-/// a warning if the last save failed.
+/// The toolbar sync-status glyph: spinner while saving, cloud when synced, a warning if the
+/// last save failed. Tapping it opens a popover with sync statistics and "Sync now".
 struct SyncIndicator: View {
     @Environment(AppModel.self) private var model
+    @State private var showStats = false
     var body: some View {
+        Button { showStats = true } label: { glyph }
+            .accessibilityLabel("Sync status")
+            .popover(isPresented: $showStats) {
+                SyncStatsView()
+                    .presentationCompactAdaptation(.popover)
+            }
+    }
+
+    @ViewBuilder private var glyph: some View {
         if model.isOffline {
             Image(systemName: "icloud.slash")
                 .foregroundStyle(Color.rzInkFaint)
@@ -19,6 +29,82 @@ struct SyncIndicator: View {
                 Image(systemName: "checkmark.icloud").foregroundStyle(Color.rzInkFaint)
             }
         }
+    }
+}
+
+/// Sync statistics shown from the toolbar cloud. Counters cover this app session.
+struct SyncStatsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+
+    private var status: (String, Color) {
+        if model.isOffline { return ("Offline", .red) }
+        switch model.syncState {
+        case .synced: return ("Synced", .green)
+        case .syncing: return ("Syncing…", .yellow)
+        case .error: return ("Last save failed", .orange)
+        }
+    }
+
+    var body: some View {
+        // TimelineView keeps the "x min ago" labels fresh while the popover is open
+        TimelineView(.periodic(from: .now, by: 5)) { ctx in
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Circle().fill(status.1).frame(width: 9, height: 9)
+                    Text(status.0).font(.headline)
+                    Spacer()
+                    if let g = model.activeGraph { Text(g.name).font(.caption).foregroundStyle(.secondary) }
+                }
+                Divider()
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
+                    row("Pending changes", "\(model.pendingOpCount)")
+                    row("Last save", ago(model.lastSyncAt, ctx.date))
+                    row("Last fetch", ago(model.lastPullAt, ctx.date))
+                    row("Live updates", model.liveConnected ? "connected" : "not connected")
+                    row("From other devices", model.remoteUpdates == 0 ? "0"
+                        : "\(model.remoteUpdates) · \(ago(model.lastRemoteAt, ctx.date))")
+                    row("Sent", "\(model.sentOps) changes in \(model.sentBatches) requests")
+                    if model.failedSends > 0 { row("Failed requests", "\(model.failedSends)") }
+                    row("Server version", "v\(model.version)")
+                    row("Session since", model.sessionStart.formatted(date: .omitted, time: .shortened))
+                }
+                .font(.callout)
+                if let err = model.lastSyncError, model.syncState == .error || model.isOffline {
+                    Text(err).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
+                    working = true
+                    Task { await model.syncNow(); working = false }
+                } label: {
+                    HStack {
+                        if working { ProgressView().controlSize(.small) }
+                        Text("Sync now")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(working)
+            }
+            .padding(16)
+            .frame(minWidth: 290)
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Text(value).monospacedDigit()
+        }
+    }
+
+    private func ago(_ date: Date?, _ now: Date) -> String {
+        guard let date else { return "—" }
+        let s = Int(now.timeIntervalSince(date))
+        if s < 5 { return "just now" }
+        if s < 60 { return "\(s) s ago" }
+        if s < 3600 { return "\(s / 60) min ago" }
+        return date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
     }
 }
 

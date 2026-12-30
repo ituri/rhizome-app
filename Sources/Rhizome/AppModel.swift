@@ -477,6 +477,7 @@ final class AppModel {
             var merged = response.doc
             if !outbox.isEmpty { merged.apply(outbox) }
             doc = merged
+            lastPullAt = Date()
             persistDoc(now: true)   // the offline snapshot is the doc we actually show
             reindex()
             isOffline = false
@@ -485,6 +486,7 @@ final class AppModel {
             drain()   // network is up — flush any edits queued while offline
         } catch {
             isOffline = true
+            lastSyncError = error.localizedDescription
             // cold offline boot: fall back to the cached doc (don't clobber a doc
             // we already have loaded with unsynced local edits)
             if doc == nil, let cached = LocalStore.load(RDocResponse.self, "doc-\(graphID).json") {
@@ -2348,6 +2350,25 @@ final class AppModel {
     var lastSyncAt: Date?          // timestamp of the last successful sync, shown in Statistics
     var selfTestResult = "not run"
 
+    // Sync statistics for the cloud popover (this app session only, not persisted)
+    let sessionStart = Date()
+    var sentOps = 0                // ops the server acked
+    var sentBatches = 0            // POST /ops requests that succeeded
+    var failedSends = 0            // POST /ops requests that failed (retried later)
+    var lastPullAt: Date?          // last successful full doc fetch
+    var remoteUpdates = 0          // pushes from other devices picked up via SSE
+    var lastRemoteAt: Date?
+    var liveConnected = false      // the SSE stream is open
+    var lastSyncError: String?
+    var pendingOpCount: Int { outbox.count }
+
+    /// "Sync now" from the popover: flush the queue and refetch the doc.
+    func syncNow() async {
+        drain()
+        if editingID == nil { await loadDoc() } else { pendingRemoteRefresh = true }
+        if liveConnected == false { startEvents() }
+    }
+
     /// End-to-end check of the op path through the app's own networking:
     /// insert → update → read back → delete. Tells us whether sends actually work.
     func syncSelfTest() async {
@@ -2405,6 +2426,9 @@ final class AppModel {
                 persistDoc()                     // acked edits now live only in the snapshot
                 lastSync = "\(kinds) → v\(version)"
                 lastSyncAt = Date()
+                sentOps += batch.count
+                sentBatches += 1
+                lastSyncError = nil
                 syncFailed = false
                 isOffline = false
                 sending = false
@@ -2412,6 +2436,8 @@ final class AppModel {
             } catch {
                 // offline / transient: keep the batch queued and retry later
                 lastSync = "queued offline: \(kinds)"
+                failedSends += 1
+                lastSyncError = error.localizedDescription
                 syncFailed = true
                 isOffline = true
                 sending = false
@@ -2454,7 +2480,9 @@ final class AppModel {
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         do {
             let (bytes, response) = try await Self.eventSession.bytes(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { liveConnected = false; return }
+            liveConnected = true
+            defer { liveConnected = false }
             for try await line in bytes.lines {
                 if Task.isCancelled { return }
                 guard line.hasPrefix("data:") else { continue }  // ignore :hb heartbeats
@@ -2462,6 +2490,8 @@ final class AppModel {
                 guard let data = payload.data(using: .utf8),
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let remoteVersion = obj["version"] as? Int, remoteVersion > version else { continue }
+                remoteUpdates += 1
+                lastRemoteAt = Date()
                 if editingID == nil {
                     await loadDoc()
                 } else {
