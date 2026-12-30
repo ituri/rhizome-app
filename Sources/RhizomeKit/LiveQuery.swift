@@ -20,6 +20,8 @@ public struct LiveQueryCondition: Sendable, Equatable {
 /// The parsed query: page refs, date leaves (for `{between}`), field filters and boolean groups.
 public indirect enum LiveQueryClause: Sendable, Equatable {
     case ref(String)
+    /// a `#tag` (or `#[[multi word]]`, `multi`) with no page of its own — matched on block text
+    case tag(String, multi: Bool)
     case date(String)
     case filter(LiveQueryCondition)
     case group(String, [LiveQueryClause])   // "and" | "or" | "not" | "between"
@@ -327,7 +329,7 @@ public final class LiveQueryEngine {
 
     // MARK: - Parse (web parseLiveQuery)
 
-    private enum Token { case open(String), filter(LiveQueryCondition), close, page(String), date(String) }
+    private enum Token { case open(String), filter(LiveQueryCondition), close, page(String), tag(String, Bool), date(String) }
 
     public func parse(_ raw: String) -> LiveQueryClause? {
         guard let qm = Self.firstMatch(Self.queryRE, raw), let inner = qm[1] else { return nil }
@@ -352,12 +354,15 @@ public final class LiveQueryEngine {
             if name.isEmpty { continue }
             if let iso = Self.parseRoamDate(name) { tokens.append(.date(iso)); continue }
             if let id = findPageByTitle(name) { tokens.append(.page(id)) }
+            // a #tag with no page of its own (MCP, capture, Obsidian sync): match its text (web parity)
+            else if m[7] != nil || m[8] != nil { tokens.append(.tag(name, m[7] != nil)) }
         }
         var i = 0
         func parseOne() -> LiveQueryClause? {
             guard i < tokens.count else { return nil }
             switch tokens[i] {
             case .page(let id): i += 1; return .ref(id)
+            case .tag(let name, let multi): i += 1; return .tag(name, multi: multi)
             case .date(let iso): i += 1; return .date(iso)
             case .filter(let c): i += 1; return .filter(c)
             case .open(let op):
@@ -458,6 +463,14 @@ public final class LiveQueryEngine {
         guard let node else { return OSet(universeIDs) }   // web ev({}) → an empty `and` → everything
         switch node {
         case .ref(let id): return refMatches(id)
+        case .tag(let name, let multi):
+            let esc = NSRegularExpression.escapedPattern(for: name)
+            guard let re = try? NSRegularExpression(pattern: multi
+                ? #"[#@]\[\["# + esc + #"\]\]"#
+                : "[#@]" + esc + #"(?![\p{L}\p{N}_\-/])"#) else { return OSet() }
+            var out = OSet()
+            for id in universeIDs where Self.test(re, doc.nodes[id]?.text ?? "") { out.insert(id) }
+            return out
         case .date: return OSet()   // only meaningful inside {between}
         case .filter(let cond):
             var out = OSet()
