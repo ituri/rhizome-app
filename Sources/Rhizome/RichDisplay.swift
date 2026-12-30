@@ -197,7 +197,9 @@ final class PillTextView: UITextView {
                   let f = ns.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
             else { return }
             let em = f.pointSize
-            let padV = max(1.5, em * 0.14)
+            // No vertical padding: the pill stays within the font's own box (ascender to
+            // descender), so it never reaches above or below the text of the line.
+            let padV: CGFloat = 0
             // One rect per line the run touches. Horizontally the segment frame is right
             // (≈0.25em outset); vertically it spans the whole line box INCLUDING the additive
             // lineSpacing below it, which made the pill hang low. Anchor the pill to the
@@ -212,7 +214,8 @@ final class PillTextView: UITextView {
                     r.origin.y = top
                     r.size.height = bottom - top
                 } else {
-                    r = r.insetBy(dx: 0, dy: -padV)          // fallback: outset the line box
+                    // fallback: the line box minus its additive spacing, at most the font box
+                    r.size.height = min(r.height, f.lineHeight)
                 }
                 return r
             }
