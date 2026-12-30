@@ -137,9 +137,9 @@ struct OutlineRow: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: lineH, alignment: .leading)   // stay tappable when empty
-            // A row that's entirely a link (e.g. a URL shared into the Inbox) has no tappable
-            // non-link area — a tap opens the link, so editing needs its own gesture.
-            .onLongPressGesture(minimumDuration: 0.4) { model.beginEdit(id) }
+            // long press = the iOS way into selection mode (Mail, Files, Reminders). A row that is
+            // entirely a link is edited from there: select it alone → the bar's pencil.
+            .onLongPressGesture(minimumDuration: 0.4) { model.startSelection(id) }
         }
     }
 
@@ -277,6 +277,10 @@ struct SelectionBar: View {
                 .accessibilityLabel("Outdent")
             Button { model.indentSelection() } label: { Image(systemName: "arrow.right.to.line") }
                 .accessibilityLabel("Indent")
+            if model.selectedIDs.count == 1, let only = model.selectedIDs.first {
+                Button { model.beginEdit(only) } label: { Image(systemName: "pencil") }
+                    .accessibilityLabel("Edit")
+            }
             Button { model.toggleDoneSelection() } label: { Image(systemName: "checkmark.circle") }
                 .accessibilityLabel("Complete")
             Button { model.copySelection() } label: { Image(systemName: "doc.on.doc") }
