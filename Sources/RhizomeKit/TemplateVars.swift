@@ -15,11 +15,37 @@ public enum TemplateVars {
         regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)) != nil
     }
 
+    /// The `<%INPUT:…%>` questions in `html`, in order (as written, HTML-escaped).
+    public static func inputLabels(_ html: String) -> [String] {
+        let ns = html as NSString
+        return regex.matches(in: html, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            guard ns.substring(with: m.range(at: 1)).uppercased() == "INPUT" else { return nil }
+            return m.range(at: 2).location == NSNotFound ? "" : ns.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    /// true when `html` has a `<%CURSOR%>` (the caret goes to that bullet after inserting)
+    public static func hasCursor(_ html: String) -> Bool {
+        let ns = html as NSString
+        return regex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+            .contains { ns.substring(with: $0.range(at: 1)).uppercased() == "CURSOR" }
+    }
+
+    /// A stored-HTML label as plain text, for showing the question
+    public static func unescape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&nbsp;", with: " ").replacingOccurrences(of: "&amp;", with: "&")
+    }
+
     /// - Parameters:
-    ///   - baseISO: the day being created, `yyyy-MM-dd`
+    ///   - baseISO: the day being created, `yyyy-MM-dd` (inserting a `#template`: today)
+    ///   - inputs: answers to `<%INPUT:…%>` by label (plain text; escaped here) — nil or a missing
+    ///     label leaves it empty
     ///   - dayID: looks up an existing journal day by its `cd`
     public static func expand(_ html: String, baseISO: String, now: Date = Date(),
-                              calendar: Calendar = .current, dayID: (String) -> String?) -> String {
+                              calendar: Calendar = .current, inputs: [String: String]? = nil,
+                              dayID: (String) -> String?) -> String {
         let ns = html as NSString
         var out = ""
         var last = 0
@@ -37,7 +63,13 @@ public enum TemplateVars {
                 let label = roamLabel(iso).replacingOccurrences(of: "&", with: "&amp;")
                     .replacingOccurrences(of: "<", with: "&lt;")
                 if let id = dayID(iso) { out += "<a href=\"#/n/\(id)\" rel=\"noopener\">\(label)</a>" } else { out += label }
-            default: break   // INPUT, CURSOR
+            case "INPUT":
+                let label = arg.trimmingCharacters(in: .whitespaces)
+                if let a = inputs?[label] {
+                    out += a.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                        .replacingOccurrences(of: ">", with: "&gt;")
+                }
+            default: break   // CURSOR
             }
         }
         out += ns.substring(from: last)

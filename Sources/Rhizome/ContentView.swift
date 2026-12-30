@@ -1,4 +1,9 @@
 import SwiftUI
+import RhizomeKit
+
+private extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
 
 /// Top-level router: resume a session, otherwise sign in, otherwise show the
 /// native outline.
@@ -6,6 +11,7 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var showCapture = false
     @State private var captureText = ""
+    @State private var templateAnswers: [String] = []
 
     var body: some View {
         switch model.phase {
@@ -35,6 +41,32 @@ struct ContentView: View {
                     Task { await model.captureToday(text) }
                 }
                 Button("Cancel", role: .cancel) { captureText = "" }
+            }
+            // `/` → Template: … with <%INPUT:…%> questions — one field per question
+            .alert("Insert template", isPresented: Binding(
+                get: { model.templateRequest != nil },
+                set: { if !$0 { model.templateRequest = nil } })) {
+                if let req = model.templateRequest {
+                    ForEach(req.questions.indices, id: \.self) { i in
+                        TextField(TemplateVars.unescape(req.questions[i]).isEmpty ? "Answer" : TemplateVars.unescape(req.questions[i]),
+                                  text: Binding(get: { templateAnswers[safe: i] ?? "" },
+                                                set: { v in
+                                                    while templateAnswers.count <= i { templateAnswers.append("") }
+                                                    templateAnswers[i] = v
+                                                }))
+                    }
+                    Button("Insert") {
+                        var inputs: [String: String] = [:]
+                        for (i, q) in req.questions.enumerated() { inputs[q] = templateAnswers[safe: i] ?? "" }
+                        templateAnswers = []
+                        model.insertTemplate(req.templateID, at: req.targetID, inputs: inputs)
+                    }
+                    Button("Cancel", role: .cancel) { templateAnswers = []; model.templateRequest = nil }
+                }
+            } message: {
+                if let req = model.templateRequest, req.questions.count == 1 {
+                    Text(TemplateVars.unescape(req.questions[0]))
+                }
             }
             .onChange(of: model.pendingCapture) { _, want in if want { consumeCapture() } }
             .onAppear { if model.pendingCapture { consumeCapture() } }

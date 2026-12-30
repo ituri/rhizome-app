@@ -802,7 +802,11 @@ final class AppModel {
             SlashCommand(id: "duplicate", label: "Duplicate", icon: "plus.square.on.square") { [weak self] in self?.duplicate(id) },
             SlashCommand(id: "copylink", label: "Copy link", icon: "link") { [weak self] in self?.copyNodeLink(id) },
             SlashCommand(id: "delete", label: "Delete", icon: "trash") { [weak self] in self?.delete(id) },
-        ]
+        ] + templates().map { t in
+            SlashCommand(id: "template-" + t.id, label: "Template: " + t.label, icon: "doc.on.doc") { [weak self] in
+                self?.startTemplate(t.id, at: id)
+            }
+        }
         return q.isEmpty ? all : all.filter { $0.label.lowercased().contains(q) || $0.id.contains(q) }
     }
 
@@ -2209,27 +2213,97 @@ final class AppModel {
 
     /// Recursive copy with per-node insert ops (parents before children, like the web's
     /// cloneSubtree) — text, note, format and done travel; ids are fresh.
-    /// With `templateBase` (the new day's `yyyy-MM-dd`) the template variables are expanded.
-    private func copySubtree(_ srcID: String, into parent: String, templateBase: String? = nil) {
-        guard let src = doc?.nodes[srcID] else { return }
+    /// With `templateBase` (the new day's `yyyy-MM-dd`) the template variables are expanded;
+    /// `inputs` answers `<%INPUT%>`, `at` inserts at that index (default: append), `rootText`
+    /// replaces the copied root's text, `onCursor` gets the copy that held `<%CURSOR%>`.
+    @discardableResult
+    private func copySubtree(_ srcID: String, into parent: String, templateBase: String? = nil,
+                             inputs: [String: String]? = nil, at index: Int? = nil, rootText: String? = nil,
+                             onCursor: ((String) -> Void)? = nil) -> String? {
+        guard let src = doc?.nodes[srcID] else { return nil }
         let id = clock.newID()
-        var text = src.text
+        var text = rootText ?? src.text
         if let base = templateBase, !base.isEmpty, let t = text, TemplateVars.contains(t) {
-            text = TemplateVars.expand(t, baseISO: base) { iso in
+            if TemplateVars.hasCursor(t) { onCursor?(id) }
+            text = TemplateVars.expand(t, baseISO: base, inputs: inputs) { iso in
                 self.doc?.nodes.first(where: { $0.value.cal == "day" && $0.value.cd == iso })?.key
             }
         }
         doc?.nodes[id] = RNode(text: text, note: src.note, children: [], done: src.done, format: src.format)
         if doc?.nodes[parent]?.children == nil { doc?.nodes[parent]?.children = [] }
-        let ord = doc?.nodes[parent]?.children?.count ?? 0
-        doc?.nodes[parent]?.children?.append(id)
+        let count = doc?.nodes[parent]?.children?.count ?? 0
+        let ord = min(max(index ?? count, 0), count)
+        doc?.nodes[parent]?.children?.insert(id, at: ord)
         parentMap[id] = parent
         var data: [String: JSONValue] = ["text": .string(text ?? "")]
         if let note = src.note { data["note"] = .string(note) }
         if let format = src.format { data["format"] = .string(format) }
         if src.done == true { data["done"] = .bool(true) }
         send([Op(kind: "insert", node: id, hlc: clock.stamp(), parent: parent, ord: ord, data: data)])
-        for child in src.children ?? [] { copySubtree(child, into: id, templateBase: templateBase) }
+        for child in src.children ?? [] {
+            copySubtree(child, into: id, templateBase: templateBase, inputs: inputs, onCursor: onCursor)
+        }
+        return id
+    }
+
+    // MARK: - Templates (`/` → Template: …, web insertTemplate)
+
+    /// A `#template` waiting for its `<%INPUT%>` answers (the outline shows an alert for it).
+    struct TemplateRequest: Identifiable {
+        let id = UUID()
+        let templateID: String
+        let targetID: String
+        let questions: [String]      // labels as stored (HTML-escaped), each once
+    }
+    var templateRequest: TemplateRequest?
+
+    /// Every bullet tagged `#template`, with its label (the text without the tag), like the web.
+    func templates() -> [(id: String, label: String)] {
+        guard let doc else { return [] }
+        return doc.nodes.compactMap { id, n -> (id: String, label: String)? in
+            let plain = RichText.plain(n.text ?? "", doc: doc)
+            guard plain.contains("#template") else { return nil }
+            let label = plain.replacingOccurrences(of: "#template", with: "").trimmingCharacters(in: .whitespaces)
+            return (id, String((label.isEmpty ? "Untitled" : label).prefix(40)))
+        }
+        .sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
+    }
+
+    /// Chosen from the `/` menu: ask the template's questions first, if it has any.
+    func startTemplate(_ tplID: String, at targetID: String) {
+        flushCurrent()
+        var questions: [String] = []
+        var stack = [tplID]
+        while let cur = stack.popLast() {
+            for q in TemplateVars.inputLabels(doc?.nodes[cur]?.text ?? "") where !questions.contains(q) { questions.append(q) }
+            stack.append(contentsOf: (doc?.nodes[cur]?.children ?? []).reversed())
+        }
+        if questions.isEmpty { insertTemplate(tplID, at: targetID, inputs: [:]) }
+        else { templateRequest = TemplateRequest(templateID: tplID, targetID: targetID, questions: questions) }
+    }
+
+    /// Copy the template after the current bullet — or in its place when that bullet is empty —
+    /// expand its variables (dates relative to today) and put the caret at `<%CURSOR%>`.
+    func insertTemplate(_ tplID: String, at targetID: String, inputs: [String: String]) {
+        templateRequest = nil
+        flushCurrent()
+        guard let tpl = doc?.nodes[tplID], let parent = parentMap[targetID],
+              let idx = doc?.nodes[parent]?.children?.firstIndex(of: targetID) else { return }
+        let target = doc?.nodes[targetID]
+        let replace = RichText.plain(target?.text ?? "", doc: doc).trimmingCharacters(in: .whitespaces).isEmpty
+            && (target?.children ?? []).isEmpty
+        let rootText = (tpl.text ?? "").replacingOccurrences(of: "#template", with: "")
+            .replacingOccurrences(of: #"<(span|a)\b[^>]*></\1>"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        if replace { editingID = nil; delete(targetID) }
+        var cursorID: String?
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        guard let copy = copySubtree(tplID, into: parent, templateBase: f.string(from: Date()), inputs: inputs,
+                                     at: replace ? idx : idx + 1, rootText: rootText,
+                                     onCursor: { if cursorID == nil { cursorID = $0 } }) else { return }
+        beginEdit(cursorID ?? copy)   // the caret lands at the end of that bullet
     }
 
     private func childCalNode(of parent: String, cal: String, match: (RNode) -> Bool, fallbackText: String) -> String? {
