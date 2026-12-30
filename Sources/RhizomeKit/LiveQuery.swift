@@ -162,14 +162,14 @@ public final class LiveQueryEngine {
 
     /// `{group:Key}` → the attribute key to group the board by, as written.
     public static func groupHint(of text: String) -> String? {
-        guard let m = firstMatch(groupRE, text), let v = m[1] else { return nil }
+        guard let m = firstMatch(groupRE, plainOf(text)), let v = m[1] else { return nil }
         let key = v.trimmingCharacters(in: .whitespacesAndNewlines)
         return key.isEmpty ? nil : key
     }
 
     /// `{cols:A, B}` → the table's attribute columns, in that order, as written.
     public static func columnsHint(of text: String) -> [String]? {
-        guard let m = firstMatch(colsRE, text), let v = m[1] else { return nil }
+        guard let m = firstMatch(colsRE, plainOf(text)), let v = m[1] else { return nil }
         let cols = v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         return cols.isEmpty ? nil : cols
     }
@@ -843,7 +843,8 @@ public final class LiveQueryEngine {
             }
             keys = count.keys.sorted { a, b in
                 let ca = count[a] ?? 0, cb = count[b] ?? 0
-                return ca != cb ? ca > cb : a < b
+                if ca != cb { return ca > cb }
+                return (written[a] ?? a).localizedCompare(written[b] ?? b) == .orderedAscending
             }
             keys = Array(keys.prefix(5))
             headers = keys.map { written[$0] ?? $0 }
@@ -864,9 +865,15 @@ public final class LiveQueryEngine {
             let k = key.lowercased()
             var missing: [String] = []
             for id in ids {
-                guard let v = attrs(of: contentID(id))[k]?.value else { missing.append(id); continue }
-                if let i = index[v] { cols[i].ids.append(id) }
-                else { index[v] = cols.count; cols.append(LiveQueryColumn(id: "v:" + v, title: v, pageID: nil, ids: [id])) }
+                let v = Self.trim(attrs(of: contentID(id))[k]?.value ?? "")
+                if v.isEmpty { missing.append(id); continue }
+                // values group case-insensitively, titled as first seen; a value naming a page links it
+                let ck = "v:" + v.lowercased()
+                if let i = index[ck] { cols[i].ids.append(id) }
+                else {
+                    index[ck] = cols.count
+                    cols.append(LiveQueryColumn(id: ck, title: v, pageID: findPageByTitle(v), ids: [id]))
+                }
             }
             if !missing.isEmpty { cols.append(LiveQueryColumn(id: "none", title: "No \(key)", pageID: nil, ids: missing)) }
         } else {
