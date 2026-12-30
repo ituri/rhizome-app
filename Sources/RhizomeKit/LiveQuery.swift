@@ -959,12 +959,12 @@ public final class LiveQueryEngine {
                                      "August", "September", "October", "November", "December"]
     private static let fields = "is|has|text|highlight|attr|changed|created|in|on|link|namespace|date-before|date-after|day-of-week|date"
 
-    nonisolated(unsafe) private static let queryRE = re(#"\{\{query:([\s\S]*)\}\}"#)
-    nonisolated(unsafe) private static let hintRE = re(#"\{(?:view|group|sort|cols)\s*:[^}]*\}"#, [.caseInsensitive])
-    nonisolated(unsafe) private static let viewRE = re(#"\{view:\s*(list|table|board|kanban|calendar)\s*\}"#, [.caseInsensitive])
-    nonisolated(unsafe) private static let groupRE = re(#"\{group\s*:\s*([^}]*)\}"#, [.caseInsensitive])
-    nonisolated(unsafe) private static let colsRE = re(#"\{cols\s*:\s*([^}]*)\}"#, [.caseInsensitive])
-    nonisolated(unsafe) private static let tokenRE = re(
+    private static let queryRE = re(#"\{\{query:([\s\S]*)\}\}"#)
+    private static let hintRE = re(#"\{(?:view|group|sort|cols)\s*:[^}]*\}"#, [.caseInsensitive])
+    private static let viewRE = re(#"\{view:\s*(list|table|board|kanban|calendar)\s*\}"#, [.caseInsensitive])
+    private static let groupRE = re(#"\{group\s*:\s*([^}]*)\}"#, [.caseInsensitive])
+    private static let colsRE = re(#"\{cols\s*:\s*([^}]*)\}"#, [.caseInsensitive])
+    private static let tokenRE = re(
         #"\{(and|or|not|between)\s*:"# +
         #"|\{("# + fields + #")\s*:\s*([^}]*)\}"# +
         #"|(\})"# +
@@ -972,28 +972,28 @@ public final class LiveQueryEngine {
         #"|\[\[([^\]]+)\]\]"# +
         #"|#\[\[([^\]]+)\]\]"# +
         #"|#([\p{L}\p{N}_][\p{L}\p{N}_\-/]*)"#)
-    nonisolated(unsafe) private static let attrRE = re(#"^([\p{L}\p{N}][\p{L}\p{N} _\-/]*?)::\s?([\s\S]*)$"#)
-    nonisolated(unsafe) private static let roamDateRE = re(
+    private static let attrRE = re(#"^([\p{L}\p{N}][\p{L}\p{N} _\-/]*?)::\s?([\s\S]*)$"#)
+    private static let roamDateRE = re(
         #"^(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2})(?:st|nd|rd|th), (\d{4})$"#)
-    nonisolated(unsafe) private static let tagTitleRE = re(#"^[\p{L}\p{N}_][\p{L}\p{N}_\-/]*$"#)
-    nonisolated(unsafe) private static let hasTagRE = re(#"[#@][A-Za-z0-9_]"#)
-    nonisolated(unsafe) private static let highlightRE = re(#"class="[^"]*hl-"#)
-    nonisolated(unsafe) private static let durationRE = re(#"^(\d+)([dhwm])$"#)
-    nonisolated(unsafe) private static let hrefRE = re(#"href="([^"]*)""#, [.caseInsensitive])
-    nonisolated(unsafe) private static let datetimeRE = re(#"datetime="(\d{4}-\d{2}-\d{2})(?:/(\d{4}-\d{2}-\d{2}))?"#)
-    nonisolated(unsafe) private static let nodeLinkRE = re(#"#/n/([A-Za-z0-9]+)"#)
-    nonisolated(unsafe) private static let isoRE = re(#"^\d{4}-\d{2}-\d{2}$"#)
-    nonisolated(unsafe) private static let rangeSepRE = re(#"^(.*\S)\s*[-–]\s*(\S.*)$"#)
+    private static let tagTitleRE = re(#"^[\p{L}\p{N}_][\p{L}\p{N}_\-/]*$"#)
+    private static let hasTagRE = re(#"[#@][A-Za-z0-9_]"#)
+    private static let highlightRE = re(#"class="[^"]*hl-"#)
+    private static let durationRE = re(#"^(\d+)([dhwm])$"#)
+    private static let hrefRE = re(#"href="([^"]*)""#, [.caseInsensitive])
+    private static let datetimeRE = re(#"datetime="(\d{4}-\d{2}-\d{2})(?:/(\d{4}-\d{2}-\d{2}))?"#)
+    private static let nodeLinkRE = re(#"#/n/([A-Za-z0-9]+)"#)
+    private static let isoRE = re(#"^\d{4}-\d{2}-\d{2}$"#)
+    private static let rangeSepRE = re(#"^(.*\S)\s*[-–]\s*(\S.*)$"#)
     private static let monthAlt = "(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)"
-    nonisolated(unsafe) private static let nlIn = re(#"(?:^|\s)in\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(day|days|week|weeks|month|months|year|years)$"#)
-    nonisolated(unsafe) private static let nlRel = re(#"(?:^|\s)(next|last|this)\s+(week|month|year)$"#)
-    nonisolated(unsafe) private static let nlNextWd = re(#"(?:^|\s)next\s+(sun|mon|tue|wed|thu|fri|sat)[a-z]*$"#)
-    nonisolated(unsafe) private static let nlWd = re(#"(?:^|\s)(sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday)?$"#)
-    nonisolated(unsafe) private static let nlMonDay = re(#"(?:^|\s)"# + monthAlt + #"[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?$"#)
-    nonisolated(unsafe) private static let nlDayMon = re(#"(?:^|\s)(\d{1,2})\s+"# + monthAlt + #"[a-z]*\.?(?:\s+(\d{4}))?$"#)
-    nonisolated(unsafe) private static let nlISO = re(#"(?:^|\s)(\d{4})-(\d{1,2})-(\d{1,2})$"#)
-    nonisolated(unsafe) private static let nlSlash = re(#"(?:^|\s)(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$"#)
-    nonisolated(unsafe) private static let nlToday = re(#"(?:^|\s)(today|tonight)$"#)
-    nonisolated(unsafe) private static let nlTomorrow = re(#"(?:^|\s)(tomorrow|tmrw|tmr)$"#)
-    nonisolated(unsafe) private static let nlYesterday = re(#"(?:^|\s)(yesterday|yest)$"#)
+    private static let nlIn = re(#"(?:^|\s)in\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(day|days|week|weeks|month|months|year|years)$"#)
+    private static let nlRel = re(#"(?:^|\s)(next|last|this)\s+(week|month|year)$"#)
+    private static let nlNextWd = re(#"(?:^|\s)next\s+(sun|mon|tue|wed|thu|fri|sat)[a-z]*$"#)
+    private static let nlWd = re(#"(?:^|\s)(sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday)?$"#)
+    private static let nlMonDay = re(#"(?:^|\s)"# + monthAlt + #"[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?$"#)
+    private static let nlDayMon = re(#"(?:^|\s)(\d{1,2})\s+"# + monthAlt + #"[a-z]*\.?(?:\s+(\d{4}))?$"#)
+    private static let nlISO = re(#"(?:^|\s)(\d{4})-(\d{1,2})-(\d{1,2})$"#)
+    private static let nlSlash = re(#"(?:^|\s)(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$"#)
+    private static let nlToday = re(#"(?:^|\s)(today|tonight)$"#)
+    private static let nlTomorrow = re(#"(?:^|\s)(tomorrow|tmrw|tmr)$"#)
+    private static let nlYesterday = re(#"(?:^|\s)(yesterday|yest)$"#)
 }
