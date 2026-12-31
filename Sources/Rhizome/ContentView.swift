@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var showCapture = false
     @State private var captureText = ""
     @State private var templateAnswers: [String] = []
+    @State private var syncSheetHeight: CGFloat = 380
 
     var body: some View {
         switch model.phase {
@@ -72,8 +73,11 @@ struct ContentView: View {
             // popover anchored inside a toolbar item never presented on iOS 26
             .sheet(isPresented: Binding(get: { model.showSyncStats },
                                         set: { model.showSyncStats = $0 })) {
+                // as tall as its content: measured, then used as the sheet's only detent
                 SyncStatsView()
-                    .presentationDetents([.medium, .large])
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { syncSheetHeight = $0 }
+                    .presentationDetents([.height(syncSheetHeight)])
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: model.pendingCapture) { _, want in if want { consumeCapture() } }

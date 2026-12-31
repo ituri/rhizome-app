@@ -85,8 +85,10 @@ struct SyncStatsView: View {
                 .buttonStyle(.bordered)
                 .disabled(working)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.horizontal, 20)
+            .padding(.top, 28)      // clear of the drag indicator
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
